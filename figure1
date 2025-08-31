@@ -16,9 +16,6 @@ load("E:\\color_for_plot/subtype.color_new.rdata")   # -> subtype.color
 load("E:\\color_for_plot/main-lineages.color.rdata") # -> main_lineages
 
 
-
-
-
 # ---------- data ----------
 endo      <- readRDS("./endo_allcell.rds")
 metatable <- read.csv("./metatable_allendo.csv",row.names = 1, check.names = FALSE)
