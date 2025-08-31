@@ -1,0 +1,243 @@
+rm(list = ls())
+
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(pheatmap)
+library(Matrix)
+library(Seurat)
+library(SingCellaR)
+library(reticulate)
+
+
+
+### fig 1b
+load("E:\\color_for_plot/subtype.color_new.rdata")   # -> subtype.color
+load("E:\\color_for_plot/main-lineages.color.rdata") # -> main_lineages
+
+
+
+
+
+# ---------- data ----------
+endo      <- readRDS("./endo_allcell.rds")
+metatable <- read.csv("./metatable_allendo.csv",row.names = 1, check.names = FALSE)
+
+# ---------- Fig s1e: Aerocyte & gRECs  ----------
+fg <- metatable %>% filter(anno_grec_aerocyte != "")
+ps1e_aerocyte <- ggplot(metatable, aes(umap_1, umap_2)) +
+  geom_point(color = "grey88", shape = 21, stroke = 0.5, size = 2) +
+  geom_point(data = fg, aes(fill = anno_grec_aerocyte),
+             shape = 21, stroke = 0.5, size = 2) +
+  scale_fill_manual(values = color_aero_grec, breaks = names(color_aero_grec)) +
+  coord_equal() +
+  theme_void() + theme(legend.position = "none")
+
+ggsave("./aero_grec.png", ps1e_aerocyte, width = 12, height = 12, dpi = 300)
+ggsave("./aero_grec.pdf", ps1e_aerocyte, width = 12, height = 12)
+
+
+
+# ---------- Fig s1c: Artery / Vein / Capillary_and_Others ----------
+metatable <- metatable %>%
+  mutate(annotation_2 = if_else(annotation_2 == "Capillary",
+                                "Capillary_and_Others", annotation_2))
+
+wanted <- c("Artery","Capillary_and_Others","Vein")
+if (!all(wanted %in% names(main_lineages)) && length(main_lineages) >= 3) {
+  names(main_lineages)[1:3] <- wanted
+}
+main_lineages <- main_lineages[wanted]
+
+ps1c <- ggplot(metatable, aes(umap_1, umap_2)) +
+  geom_point(aes(fill = annotation_2), shape = 21, stroke = 0.1, size = 1) +
+  geom_point(data = filter(metatable, annotation_2 == "Capillary_and_Others"),
+             aes(fill = annotation_2), shape = 21, stroke = 0.2, size = 1) +
+  scale_fill_manual(values = as.character(main_lineages),
+                    breaks = names(main_lineages)) +
+  coord_equal() +
+  theme_void() + theme(legend.position = "none")
+
+ggsave("./artery_vein_cap.png", ps1c, width = 12, height = 12, dpi = 300)
+ggsave("./artery_vein_cap.pdf", ps1c, width = 12, height = 12)
+
+# ---------- Fig 1b  ----------
+metatable_cap <- filter(metatable, annotation_2 == "Capillary_and_Others")
+
+p1b <- ggplot(metatable_cap, aes(umap_1, umap_2)) +
+  geom_point(aes(fill = annotation_1), shape = 21, stroke = 0.1, size = 3) +
+  scale_fill_manual(values = as.character(subtype.color),
+                    breaks = names(subtype.color)) +
+  coord_equal() + theme_void()
+
+ggsave("/fig1b_cap_annotation_legend.png", p1b, width = 12, height = 12, dpi = 300)
+ggsave("/fig1b_cap_annotation_legend.pdf", p1b, width = 12, height = 12)
+
+
+
+
+
+
+
+
+
+# ---------- Fig 1c: Bubble plot  ----------
+setwd("E:\\plot/v1/rds/v7/")
+
+lfp <- read.csv("./lfp_onlyendo.csv", row.names = 1, check.names = FALSE)
+mc_table <- read.csv("./mc_anno.csv", row.names = 1, check.names = FALSE)
+
+use.gene <- c("CD44","MYB","RUNX1",
+              "ENO1","CD24","HAPLN1",
+              "SLC2A1","MFSD2A","SLC7A5","TFRC",
+              "MADCAM1","LYVE1","OIT3","FCN3","CD36",
+              "EDNRB","EHD3",
+              "IGFBP5",
+              "FABP4",
+              "VWF","CAV1","SPARCL1",
+              "NPR3","VCAN","POSTN",
+              "TTR","SLC13A4")
+
+ann_levels <- c("Hematogenic_EC","primitive_EC",
+                "pre_BBB","BBB","YS_EC","Liver_EC",
+                "AG_EC","Kidney_EC","Bonemarrow_EC",
+                "caveolae_EC","Endocardium","TTR_ChP")
+
+mc_table$annotation_1 <- mc_table$annotation
+genes <- intersect(use.gene, rownames(lfp))
+mc_ids <- intersect(colnames(lfp), rownames(mc_table))
+lfp <- lfp[genes, mc_ids, drop = FALSE]
+mc_table <- mc_table[mc_ids, , drop = FALSE]
+
+summ_list <- lapply(ann_levels, function(a) {
+  cols <- rownames(mc_table)[mc_table$annotation_1 == a]
+  if (length(cols) == 0) return(NULL)
+  m <- lfp[, cols, drop = FALSE]
+  tibble(
+    annotation_1 = a,
+    gene = rownames(m),
+    mean = rowMeans(m, na.rm = TRUE),
+    ratio = rowMeans(m > 1.5, na.rm = TRUE)
+  )
+})
+
+gene_expression1 <- bind_rows(summ_list) %>%
+  mutate(mean = pmin(pmax(mean, 0), 3),
+         annotation_1 = factor(annotation_1, levels = rev(ann_levels)),
+         gene = factor(gene, levels = use.gene))
+
+p1c <- ggplot(gene_expression1, aes(x = gene, y = annotation_1, fill = mean, size = ratio)) +
+  geom_point(shape = 21, color = "grey30") +
+  scale_fill_distiller(palette = "Reds", direction = 1) +
+  xlab("") + ylab("") +
+  theme_bw() +
+  theme(axis.text.x.bottom = element_text(angle = 45, hjust = 1, vjust = 1))
+
+p1c
+
+
+# ---------- Fig 1d: Heatmap  ----------
+metatable <- read.csv("E:\\plot/v1/rds/metatable_onlycap.csv",
+                      row.names = 1, check.names = FALSE)
+
+tissue_order <- read.csv("E:\\plot/v1/order/tissue_order.csv",
+                         stringsAsFactors = FALSE)$x
+tissue_order <- tissue_order[-3] 
+
+anno_order <- c("Hematogenic_EC","YS_EC","primitive_EC",
+                "pre_BBB","BBB",
+                "Bonemarrow_EC","Kidney_EC","AG_EC",
+                "caveolae_EC","TTR_ChP","Endocardium","Liver_EC")
+
+counts <- metatable %>%
+  filter(tissue %in% tissue_order, annotation_1 %in% anno_order) %>%
+  count(tissue, annotation_1, name = "n")
+
+totals <- metatable %>%
+  filter(tissue %in% tissue_order) %>%
+  count(tissue, name = "total")
+
+ratio_df <- counts %>%
+  right_join(totals, by = "tissue") %>%         
+  mutate(n = ifelse(is.na(n), 0L, n),
+         ratio = ifelse(total > 0, n / total, NA_real_)) %>%
+  select(tissue, annotation_1, ratio) %>%
+  complete(tissue = tissue_order, annotation_1 = anno_order, fill = list(ratio = 0)) %>%
+  mutate(annotation_1 = factor(annotation_1, levels = anno_order),
+         tissue = factor(tissue, levels = tissue_order))
+
+mat <- ratio_df %>%
+  arrange(annotation_1, tissue) %>%
+  pivot_wider(names_from = tissue, values_from = ratio) %>%
+  as.data.frame()
+rownames(mat) <- mat$annotation_1
+mat$annotation_1 <- NULL
+mat <- as.matrix(mat)
+
+bk  <- seq(0, 1, by = 0.01)
+col <- colorRampPalette(c("white","maroon","firebrick"))(length(bk) - 1)
+
+p1d <- pheatmap(mat,
+              breaks = bk, color = col,
+              cluster_rows = FALSE, cluster_cols = FALSE,
+              show_colnames = TRUE, display_numbers = FALSE,
+              cellwidth = 20, cellheight = 20,
+              angle_col = 45)
+p1d
+
+
+
+# ---------- Fig 1e: alluvial diagram  ----------
+metatable <- read.csv("./metatable.csv",
+                      row.names = 1, check.names = FALSE)
+amp <- read.csv("./amp_batch.csv",
+                row.names = 1, check.names = FALSE)
+
+tissue_order_vec <- read.csv("./tissue_order.csv",
+                             stringsAsFactors = FALSE)$x
+tissue_order_vec <- c(tissue_order_vec[1:2], "Embryo_YS", tissue_order_vec[3:length(tissue_order_vec)])
+tissue_order_vec <- unique(tissue_order_vec)                
+tissue_order_vec <- tissue_order_vec[tissue_order_vec %in% amp$tissue]  
+
+period_order_vec <- sort(unique(amp$period))
+if (length(period_order_vec) > 1) {
+  period_order_vec <- c(period_order_vec[-1], period_order_vec[1])
+}
+
+counts <- amp %>%
+  distinct(tissue, period, Embryo_ID) %>%        
+  count(tissue, period, name = "Count") %>%     
+  complete(tissue = tissue_order_vec,
+           period = period_order_vec,
+           fill = list(Count = 0)) %>%
+  mutate(tissue = factor(tissue, levels = tissue_order_vec),
+         period = factor(period, levels = period_order_vec))
+
+mat <- counts %>%
+  arrange(tissue, period) %>%
+  tidyr::pivot_wider(names_from = period, values_from = Count) %>%
+  as.data.frame()
+rownames(mat) <- mat$tissue
+mat$tissue <- NULL
+write.csv(mat, "./matrix_embryo_num.csv")
+
+data_long <- counts %>%
+  mutate(Tissue = factor(as.character(tissue), levels = rev(tissue_order_vec)),
+         Stage  = period)
+
+p1e <- ggplot(data_long, aes(x = Stage, y = Tissue, size = Count, color = Count)) +
+  geom_point(alpha = 0.7) +
+  scale_size(range = c(1, 10)) +
+  scale_color_gradient(low = "navy", high = "firebrick") +
+  labs(title = "",
+       x = "Development Stage",
+       y = "Tissue Type",
+       size = "Count",
+       color = "Count") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1))
+
+p1e
+
+
+
